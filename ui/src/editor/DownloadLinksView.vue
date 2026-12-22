@@ -202,11 +202,11 @@ onMounted(() => {
 
 <style scoped>
 .downloadLinks {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--ui-color-surface-fill);
   border-radius: 8px;
   padding: 8px;
   margin: 8px 0;
-  background: #fafafa;
+  background: var(--ui-color-surface-subtle);
 }
 
 .downloadLinks-header {
@@ -219,7 +219,7 @@ onMounted(() => {
 
 .downloadLinks-header span {
   font-size: 13px;
-  color: #111827;
+  color: var(--ui-color-foreground);
   font-weight: 600;
 }
 
@@ -228,30 +228,30 @@ onMounted(() => {
   align-items: center;
   gap: 4px;
   padding: 4px 8px;
-  background: #f3f4f6;
-  border: 1px solid #e5e7eb;
+  background: var(--ui-color-surface-muted);
+  border: 1px solid var(--ui-color-surface-fill);
   border-radius: 4px;
-  color: #374151;
+  color: var(--ui-color-foreground-secondary);
   font-size: 12px;
   cursor: pointer;
   transition: all 0.2s;
 }
 
 .downloadLinks-addBtn:hover {
-  background: #e5e7eb;
-  border-color: #d1d5db;
+  background: var(--ui-color-surface-fill);
+  border-color: var(--ui-color-border-strong);
 }
 
 .downloadLinks-empty {
-  color: #6b7280;
+  color: var(--ui-color-foreground-muted);
   font-size: 12px;
   padding: 12px 8px;
   text-align: center;
 }
 
 .downloadLinks-item {
-  background: #fff;
-  border: 1px solid #e5e7eb;
+  background: var(--ui-color-surface);
+  border: 1px solid var(--ui-color-surface-fill);
   border-radius: 6px;
   padding: 8px;
   margin-bottom: 6px;
@@ -288,17 +288,17 @@ onMounted(() => {
   width: 24px;
   height: 24px;
   border-radius: 4px;
-  background: #f3f4f6;
+  background: var(--ui-color-surface-muted);
   flex-shrink: 0;
 }
 
 .downloadLinks-sourceSelect {
   padding: 0 8px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--ui-color-border-strong);
   border-radius: 4px;
-  background: #fff;
+  background: var(--ui-color-surface);
   font-size: 12px;
-  color: #374151;
+  color: var(--ui-color-foreground-secondary);
   min-width: 100px;
   flex-shrink: 0;
   height: 28px;
@@ -316,13 +316,13 @@ onMounted(() => {
 }
 
 .downloadLinks-sourceSelect:hover {
-  border-color: #9ca3af;
+  border-color: var(--ui-color-foreground-subtle);
 }
 
 .downloadLinks-sourceSelect:focus {
   outline: none;
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.1);
+  border-color: var(--ui-color-primary);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--ui-color-primary) 10%, transparent);
 }
 
 .downloadLinks-sourceSelect option {
@@ -340,7 +340,7 @@ onMounted(() => {
   background: transparent;
   border: none;
   border-radius: 4px;
-  color: #ef4444;
+  color: var(--ui-color-danger);
   cursor: pointer;
   transition: all 0.2s;
   flex-shrink: 0;
@@ -348,8 +348,8 @@ onMounted(() => {
 }
 
 .downloadLinks-deleteBtn:hover {
-  background: #fee2e2;
-  color: #dc2626;
+  background: color-mix(in oklab, var(--ui-color-danger) 12%, transparent);
+  color: var(--ui-color-danger);
 }
 
 .downloadLinks-field {
@@ -372,18 +372,18 @@ onMounted(() => {
 
 .downloadLinks-field label {
   font-size: 11px;
-  color: #6b7280;
+  color: var(--ui-color-foreground-muted);
   font-weight: 500;
   white-space: nowrap;
 }
 
 .downloadLinks-field input {
   padding: 5px 8px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--ui-color-border-strong);
   border-radius: 4px;
-  background: #fff;
+  background: var(--ui-color-surface);
   font-size: 12px;
-  color: #111827;
+  color: var(--ui-color-foreground);
   transition: all 0.2s;
   width: 100%;
   min-width: 0;
@@ -393,26 +393,26 @@ onMounted(() => {
 
 .downloadLinks-field input:focus {
   outline: none;
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.1);
+  border-color: var(--ui-color-primary);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--ui-color-primary) 10%, transparent);
 }
 
 .downloadLinks-field input::placeholder {
-  color: #9ca3af;
+  color: var(--ui-color-foreground-subtle);
 }
 
 .downloadLinks-field .required {
-  color: #ef4444;
+  color: var(--ui-color-danger);
   margin-left: 2px;
 }
 
 .downloadLinks-field input.input-error {
-  border-color: #ef4444;
+  border-color: var(--ui-color-danger);
 }
 
 .downloadLinks-field input.input-error:focus {
-  border-color: #ef4444;
-  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.1);
+  border-color: var(--ui-color-danger);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--ui-color-danger) 10%, transparent);
 }
 
 .downloadLinks-urlInputGroup {
@@ -432,10 +432,10 @@ onMounted(() => {
   gap: 4px;
   height: 28px;
   padding: 0 8px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--ui-color-border-strong);
   border-radius: 4px;
-  background: #fff;
-  color: #374151;
+  background: var(--ui-color-surface);
+  color: var(--ui-color-foreground-secondary);
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
@@ -444,7 +444,7 @@ onMounted(() => {
 }
 
 .downloadLinks-attachmentBtn:hover {
-  border-color: #9ca3af;
-  background: #f9fafb;
+  border-color: var(--ui-color-foreground-subtle);
+  background: var(--ui-color-surface-subtle);
 }
 </style>
