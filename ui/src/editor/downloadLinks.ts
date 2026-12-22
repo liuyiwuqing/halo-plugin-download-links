@@ -14,6 +14,7 @@ import MdiArrowULeftBottom from "~icons/mdi/arrow-u-left-bottom";
 import MdiDownloadCircleOutline from "~icons/mdi/download-circle-outline";
 import {deleteNode} from "@/utils/delete-node";
 import DownloadLinksView from "@/editor/DownloadLinksView.vue";
+import {parseDownloadLinks, serializeDownloadLinks} from "./download-links-parser";
 
 export interface DownloadLinkItemAttr {
     url: string;
@@ -43,16 +44,9 @@ const DownloadLinks = Node.create({
         return {
             links: {
                 default: [] as DownloadLinkItemAttr[],
-                parseHTML: (element: HTMLElement) => {
-                    const data = element.getAttribute("data-links");
-                    try {
-                        return data ? JSON.parse(data) : [];
-                    } catch (e) {
-                        return [];
-                    }
-                },
+                parseHTML: parseDownloadLinks,
                 renderHTML: (attributes: { links: DownloadLinkItemAttr[] }) => {
-                    return {"data-links": JSON.stringify(attributes.links || [])};
+                    return {"data-links": serializeDownloadLinks(attributes.links)};
                 },
             },
         };

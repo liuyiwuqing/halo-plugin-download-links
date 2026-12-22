@@ -1,19 +1,23 @@
 package site.muyin.downloadlinks.handle;
 
-import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import run.halo.app.plugin.ReactiveSettingFetcher;
 import site.muyin.downloadlinks.setting.DownloadSetting;
 
-import java.util.Collections;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * 下载链接渲染器
@@ -25,139 +29,140 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class DownloadLinksRenderer {
 
-    private static final Pattern TAG_PATTERN = Pattern.compile("(?s)<download-links\\b([^>]*)>.*?</download-links>");
-    private static final Pattern DATA_LINKS_PATTERN = Pattern.compile("data-links\\s*=\\s*\"(.*?)\"");
-    private static final Pattern DOWNLOAD_LINK_PATTERN = Pattern.compile("(?s)<download-link\\b([^>]*)/?>.*?</download-link>|<download-link\\b([^>]*)/>");
-    private static final Pattern ATTRIBUTE_PATTERN = Pattern.compile("([\\w:-]+)\\s*=\\s*(\"([^\"]*)\"|'([^']*)')");
-    private static final Pattern ESCAPED_DOWNLOAD_LINKS_TAG_PATTERN = Pattern.compile("&lt;(/?download-links\\b.*?)&gt;", Pattern.DOTALL);
-    private static final Pattern ESCAPED_DOWNLOAD_LINK_TAG_PATTERN = Pattern.compile("&lt;(/?download-link\\b.*?)&gt;", Pattern.DOTALL);
-    private static final Pattern DOWNLOAD_LINK_TAG_PATTERN = Pattern.compile("<(/?download-link\\b[^>]*)>", Pattern.DOTALL);
     private static final String STYLE_ID = "tools-download-links-style";
     private static final String STYLE_MARKER = "<!-- " + STYLE_ID + " -->";
     private static final String BUILTIN_ATTACHMENT_SOURCE = "附件";
     private static final String BUILTIN_ATTACHMENT_ICON = "/plugins/download-links/assets/static/icon/attachment.svg";
 
+    private final DownloadLinksParser parser = new DownloadLinksParser();
     private final ObjectMapper objectMapper;
     private final ReactiveSettingFetcher settingFetcher;
 
     public Mono<String> render(String html) {
         if (isBlank(html)) {
+            return Mono.just(html == null ? "" : html);
+        }
+        var blocks = parser.blocks(html);
+        if (blocks.isEmpty()) {
             return Mono.just(html);
         }
-        String normalizedHtml = unescapeDownloadLinkTags(html);
-        if (!TAG_PATTERN.matcher(normalizedHtml).find()) {
-            return Mono.just(html);
-        }
-        boolean needsStyle = !normalizedHtml.contains(STYLE_ID) && !normalizedHtml.contains(STYLE_MARKER);
-
+        boolean needsStyle = !parser.hasStyle(html, STYLE_ID);
         return settingFetcher.fetch(DownloadSetting.GROUP, DownloadSetting.class)
                 .defaultIfEmpty(new DownloadSetting())
                 .map(downloadSetting -> {
                     Map<String, String> sourceIconMap = buildSourceIconMap(downloadSetting);
-                    String styleBlock = needsStyle ? buildStyleBlock(downloadSetting) : "";
-
-                    final boolean[] styleInjected = {false};
-                    String result = replaceAll(normalizedHtml, TAG_PATTERN, matcher -> {
-                        String attrs = matcher.group(1);
-                        String tagContent = matcher.group();
-                        List<Map<String, Object>> links = parseLinks(attrs, tagContent);
-                        String htmlContent = buildHtml(links, sourceIconMap);
-                        if (needsStyle && !styleInjected[0] && !links.isEmpty()) {
-                            styleInjected[0] = true;
-                            return styleBlock + "\n" + htmlContent;
+                    StringBuilder result = new StringBuilder();
+                    boolean styleInjected = !needsStyle;
+                    int cursor = 0;
+                    for (var block : blocks) {
+                        result.append(html, cursor, block.start());
+                        var links = validLinks(block.element());
+                        if (!styleInjected && !links.isEmpty()) {
+                            result.append(buildStyleBlock(downloadSetting)).append("\n");
+                            styleInjected = true;
                         }
-                        return htmlContent;
-                    });
-                    return result;
+                        result.append(buildHtml(links, sourceIconMap));
+                        cursor = block.end();
+                    }
+                    return result.append(html, cursor, html.length()).toString();
                 });
     }
 
     public Mono<String> renderContent(String raw, String content) {
-        return render(content)
-                .flatMap(renderedContent -> {
-                    if (hasRenderedBlock(renderedContent) || !containsDownloadLinks(raw)) {
-                        return Mono.just(renderedContent);
-                    }
-                    String rawBlocks = extractDownloadLinkBlocks(raw);
-                    return render(rawBlocks).map(renderedBlocks ->
-                            isBlank(renderedBlocks) ? renderedContent : appendHtml(renderedContent, renderedBlocks)
-                    );
-                });
+        var rawBlocks = parser.blocks(raw);
+        if (rawBlocks.isEmpty()) {
+            return render(content);
+        }
+        return render(content).flatMap(renderedContent -> {
+            Map<String, Integer> remaining = new java.util.HashMap<>();
+            for (var block : parser.activeDocument(renderedContent)
+                    .select(".tools-download-links[data-download-links-signature]")) {
+                remaining.merge(block.attr("data-download-links-signature"), 1, Integer::sum);
+            }
+            StringBuilder missing = new StringBuilder();
+            for (var block : rawBlocks) {
+                var links = validLinks(block.element());
+                if (links.isEmpty()) continue;
+                String signature = signature(links);
+                int count = remaining.getOrDefault(signature, 0);
+                if (count > 0) {
+                    remaining.put(signature, count - 1);
+                } else {
+                    missing.append(raw, block.start(), block.end()).append("\n");
+                }
+            }
+            // When the upstream editor removes a tag, its original rendered position is unavailable.
+            return missing.isEmpty() ? Mono.just(renderedContent)
+                    : render(appendHtml(renderedContent, missing.toString()));
+        });
     }
 
-    private boolean containsDownloadLinks(String html) {
-        if (isBlank(html)) {
-            return false;
-        }
-        return TAG_PATTERN.matcher(unescapeDownloadLinkTags(html)).find();
+    private List<Map<String, Object>> validLinks(org.jsoup.nodes.Element block) {
+        return parseLinks(block).stream().filter(link -> safeUrl(str(link.get("url"))) != null).toList();
     }
 
-    private boolean hasRenderedBlock(String html) {
-        return isNotBlank(html) && html.contains("tools-download-links");
-    }
-
-    private String extractDownloadLinkBlocks(String html) {
-        if (isBlank(html)) {
-            return "";
+    private String signature(List<Map<String, Object>> links) {
+        StringBuilder value = new StringBuilder();
+        for (Map<String, Object> link : links) {
+            String url = safeUrl(str(link.get("url")));
+            for (String field : List.of(url, blankToDefault(str(link.get("filename")), url),
+                    str(link.get("source")), str(link.get("code")), str(link.get("icon")))) {
+                value.append(field.length()).append(':').append(field);
+            }
         }
-        Matcher matcher = TAG_PATTERN.matcher(unescapeDownloadLinkTags(html));
-        StringBuilder blocks = new StringBuilder();
-        while (matcher.find()) {
-            blocks.append(matcher.group()).append("\n");
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(value.toString().getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is required by the Java runtime", e);
         }
-        return blocks.toString();
     }
 
     private String appendHtml(String content, String htmlToAppend) {
-        if (isBlank(content)) {
+        if (content == null || content.isEmpty()) {
             return htmlToAppend;
         }
-        return content.stripTrailing() + "\n" + htmlToAppend;
+        return content + "\n" + htmlToAppend;
     }
 
-    private String unescapeDownloadLinkTags(String html) {
-        String normalized = replaceAll(html, ESCAPED_DOWNLOAD_LINKS_TAG_PATTERN, matcher -> "<" + matcher.group(1) + ">");
-        normalized = replaceAll(normalized, ESCAPED_DOWNLOAD_LINK_TAG_PATTERN, matcher -> "<" + matcher.group(1) + ">");
-        return replaceAll(normalized, DOWNLOAD_LINK_TAG_PATTERN,
-                matcher -> "<" + unescapeHtml(matcher.group(1)) + ">");
-    }
-
-    private List<Map<String, Object>> parseLinks(String attrs, String tagContent) {
-        String data = extractGroup(attrs, DATA_LINKS_PATTERN, 1);
-        if (data != null) {
-            data = unescapeHtml(data);
+    private List<Map<String, Object>> parseLinks(org.jsoup.nodes.Element block) {
+        if (block != null && block.hasAttr("data-links")) {
             try {
-                return objectMapper.readValue(data, new TypeReference<>() {
-                });
-            } catch (Exception e) {
-                return Collections.emptyList();
+                var data = objectMapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .readTree(block.attr("data-links"));
+                if (data != null && data.isArray()) {
+                    List<Map<String, Object>> links = new java.util.ArrayList<>();
+                    for (var item : data) {
+                        if (!item.isObject()) {
+                            continue;
+                        }
+                        Map<String, Object> link = new java.util.HashMap<>();
+                        for (String name : List.of("url", "filename", "source", "code", "icon")) {
+                            var value = item.get(name);
+                            link.put(name, value != null && value.isTextual() ? value.textValue() : "");
+                        }
+                        links.add(link);
+                    }
+                    return links;
+                }
+            } catch (JsonProcessingException ignored) {
+                // Older/external editors may keep a usable child-tag representation alongside bad JSON.
             }
         }
-        return parseDownloadLinkChildren(tagContent);
+        return parseDownloadLinkChildren(block);
     }
 
-    private List<Map<String, Object>> parseDownloadLinkChildren(String tagContent) {
+    private List<Map<String, Object>> parseDownloadLinkChildren(org.jsoup.nodes.Element block) {
         List<Map<String, Object>> links = new java.util.ArrayList<>();
-        Matcher matcher = DOWNLOAD_LINK_PATTERN.matcher(tagContent);
-        while (matcher.find()) {
-            String attrs = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
-            Map<String, Object> link = parseAttributes(attrs);
-            if (isNotBlank(str(link.get("url")))) {
-                links.add(link);
+        for (var element : block.select("download-link")) {
+            if (element.closest("download-links") != block) continue;
+            Map<String, Object> link = new java.util.HashMap<>();
+            for (String attribute : List.of("url", "filename", "source", "code", "icon")) {
+                link.put(attribute, element.attr(attribute));
             }
+            links.add(link);
         }
         return links;
-    }
-
-    private Map<String, Object> parseAttributes(String attrs) {
-        Map<String, Object> result = new java.util.HashMap<>();
-        Matcher matcher = ATTRIBUTE_PATTERN.matcher(attrs);
-        while (matcher.find()) {
-            String name = matcher.group(1);
-            String value = matcher.group(3) != null ? matcher.group(3) : matcher.group(4);
-            result.put(name, unescapeHtml(value));
-        }
-        return result;
     }
 
     private Map<String, String> buildSourceIconMap(DownloadSetting downloadSetting) {
@@ -179,12 +184,11 @@ public class DownloadLinksRenderer {
     private String buildStyleBlock(DownloadSetting downloadSetting) {
         String lightModeSelector = downloadSetting.getLightModeSelector();
         String darkModeSelector = downloadSetting.getDarkModeSelector();
-        List<DownloadSetting.DownloadSource> downloadSourceList = downloadSetting.getDownloadSourceList();
 
         return """
                     <style id="%s">%s
                     .tools-download-links, .tools-download-links * { box-sizing: border-box; }
-                    .tools-download-links button { margin: 0; padding: 0; font: inherit; background: none; border: 0; color: inherit; }
+                    .tools-download-links a { margin: 0; padding: 0; font: inherit; background: none; border: 0; color: inherit; text-decoration: none; }
                 
                     .tools-download-links { border: 1px solid var(--tools-dl-border) !important; border-radius: 10px !important; background: var(--tools-dl-bg) !important; overflow: hidden !important; margin: 12px 0 !important; }
                     .tools-download-links .tools-download-links__header { display: flex !important; align-items: center !important; gap: 6px !important; padding: 10px 12px !important; background: var(--tools-dl-header-bg) !important; border-bottom: 1px solid var(--tools-dl-border) !important; font-weight: 600 !important; color: var(--tools-dl-header-color) !important; font-size: 13px !important; }
@@ -197,9 +201,9 @@ public class DownloadLinksRenderer {
                     .tools-download-links .tools-download-links__title-link { color: var(--tools-dl-title-link) !important; cursor: pointer !important; }
                     .tools-download-links .tools-download-links__title-link:hover { color: var(--tools-dl-title-link-hover) !important; text-decoration: underline !important; }
                     .tools-download-links .tools-download-links__meta { color: var(--tools-dl-meta) !important; font-size: 12px !important; }
-                    .tools-download-links button.tools-download-links__btn { margin-left: auto !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; width: 36px !important; height: 36px !important; border-radius: 9999px !important; background: var(--tools-dl-btn-bg) !important; border: 1px solid var(--tools-dl-btn-border) !important; color: #ffffff !important; flex-shrink: 0 !important; transition: background .2s ease, border-color .2s ease !important; cursor: pointer !important; padding: 0 !important; font: inherit !important; }
-                    .tools-download-links button.tools-download-links__btn:hover { background: var(--tools-dl-btn-bg-hover) !important; border-color: var(--tools-dl-btn-border-hover) !important; }
-                    .tools-download-links button.tools-download-links__btn svg { width: 22px !important; height: 22px !important; }
+                    .tools-download-links a.tools-download-links__btn { margin-left: auto !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; width: 36px !important; height: 36px !important; border-radius: 9999px !important; background: var(--tools-dl-btn-bg) !important; border: 1px solid var(--tools-dl-btn-border) !important; color: #ffffff !important; flex-shrink: 0 !important; transition: background .2s ease, border-color .2s ease !important; cursor: pointer !important; padding: 0 !important; font: inherit !important; }
+                    .tools-download-links a.tools-download-links__btn:hover { background: var(--tools-dl-btn-bg-hover) !important; border-color: var(--tools-dl-btn-border-hover) !important; }
+                    .tools-download-links a.tools-download-links__btn svg { width: 22px !important; height: 22px !important; }
                 
                     :root {
                         --tools-dl-border: #edf2f7;
@@ -248,7 +252,7 @@ public class DownloadLinksRenderer {
                         --tools-dl-btn-border-hover: #3b82f6;
                     }
                     </style>
-                """.formatted(STYLE_ID, STYLE_MARKER, lightModeSelector, darkModeSelector);
+                """.formatted(STYLE_ID, STYLE_MARKER, lightModeSelector, darkModeSelector).stripLeading();
     }
 
     private String buildHtml(List<Map<String, Object>> links, Map<String, String> sourceIconMap) {
@@ -270,7 +274,7 @@ public class DownloadLinksRenderer {
                 String cssUrl = escapeCssUrl(icon);
                 iconCssRules.append("#").append(containerId).append(" .").append(iconClass)
                         .append("{background-image:url('")
-                        .append(escapeHtml(cssUrl))
+                        .append(cssUrl)
                         .append("') !important;}");
             }
             index++;
@@ -281,18 +285,18 @@ public class DownloadLinksRenderer {
                 : "";
 
         return """
-                <div id="%s" class="tools-download-links">
+                <div id="%s" class="tools-download-links" data-download-links-signature="%s">
                     <div class="tools-download-links__header">下载地址</div>
                     %s
                     <div class="tools-download-links__list" role="list">
                         %s
                     </div>
                 </div>
-                """.formatted(containerId, iconStyleBlock, items.toString());
+                """.formatted(containerId, signature(links), iconStyleBlock, items.toString());
     }
 
     private String buildLinkItem(Map<String, Object> link, String iconClass) {
-        String url = str(link.get("url"));
+        String url = safeUrl(str(link.get("url")));
         String filename = str(link.get("filename"));
         String source = str(link.get("source"));
         String code = str(link.get("code"));
@@ -301,7 +305,7 @@ public class DownloadLinksRenderer {
         String displayName = escapeHtml(blankToDefault(filename, url));
         String ariaLabel = escapeHtml("下载 " + blankToDefault(filename, url));
 
-        String jsEscapedUrl = escapeJsString(url);
+        String escapedUrl = escapeHtml(url);
 
         String codeInfo = isNotBlank(code)
                 ? "  ·  提取码: " + escapeHtml(code)
@@ -313,42 +317,41 @@ public class DownloadLinksRenderer {
                         <div class="tools-download-links__icon %s" role="img" aria-label="%s"></div>
                         <div class="tools-download-links__info">
                             <div class="tools-download-links__title">
-                                <button class="tools-download-links__title-link" type="button" role="link" aria-label="%s" onclick="window.open('%s', '_blank', 'noopener,noreferrer')">%s</button>
+                                <a class="tools-download-links__title-link" aria-label="%s" href="%s" target="_blank" rel="noopener noreferrer">%s</a>
                             </div>
                             <div class="tools-download-links__meta">
                                 %s%s
                             </div>
                         </div>
                     </div>
-                    <button class="tools-download-links__btn" type="button" aria-label="%s" onclick="window.open('%s', '_blank', 'noopener,noreferrer')">
+                    <a class="tools-download-links__btn" aria-label="%s" href="%s" target="_blank" rel="noopener noreferrer">
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                             <path d="M12 3v10m0 0 4-4m-4 4-4-4M5 21h14" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                         </svg>
-                    </button>
+                    </a>
                 </div>
-                """.formatted(iconClass, escapedSource, ariaLabel, jsEscapedUrl, displayName, escapedSource, codeInfo, ariaLabel, jsEscapedUrl);
+                """.formatted(iconClass, escapedSource, ariaLabel, escapedUrl, displayName, escapedSource, codeInfo, ariaLabel, escapedUrl);
     }
 
-    private String replaceAll(String input, Pattern pattern, java.util.function.Function<Matcher, String> replacer) {
-        Matcher matcher = pattern.matcher(input);
-        StringBuilder sb = new StringBuilder();
-        while (matcher.find()) {
-            String replacement = replacer.apply(matcher);
-            matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
-        }
-        matcher.appendTail(sb);
-        return sb.toString();
-    }
-
-    private String extractGroup(String input, Pattern pattern, int group) {
-        if (input == null) {
+    private String safeUrl(String value) {
+        if (value == null || value.chars().anyMatch(Character::isISOControl) || value.contains("\\")) {
             return null;
         }
-        Matcher matcher = pattern.matcher(input);
-        if (matcher.find() && matcher.groupCount() >= group) {
-            return matcher.group(group);
+        String url = value.trim();
+        if (url.isEmpty() || url.startsWith("//")) {
+            return null;
         }
-        return null;
+        try {
+            URI uri = new URI(url);
+            if (uri.isAbsolute()) {
+                return ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
+                        && uri.getHost() != null ? url : null;
+            }
+            return uri.getRawAuthority() == null && uri.getRawPath() != null && !uri.getRawPath().isEmpty()
+                    ? url : null;
+        } catch (URISyntaxException e) {
+            return null;
+        }
     }
 
     private boolean isBlank(String str) {
@@ -374,40 +377,19 @@ public class DownloadLinksRenderer {
                 .replace("'", "&#39;");
     }
 
-    private String unescapeHtml(String str) {
-        if (str == null) {
-            return "";
-        }
-        return str.replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-                .replace("&#39;", "'")
-                .replace("&#x27;", "'")
-                .replace("&apos;", "'")
-                .replace("&amp;", "&");
-    }
-
-    private String escapeJsString(String str) {
-        if (str == null) {
-            return "";
-        }
-        return str.replace("\\", "\\\\")
-                .replace("'", "\\'")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-                .replace("\t", "\\t");
-    }
-
     private String escapeCssUrl(String str) {
-        if (str == null) {
-            return "";
+        if (str == null) return "";
+        // <style> is HTML raw text: entities are not decoded, and literal </style> must never be emitted.
+        StringBuilder escaped = new StringBuilder();
+        for (char character : str.toCharArray()) {
+            if (character == '<' || character == '>' || Character.isISOControl(character)) {
+                escaped.append('\\').append(Integer.toHexString(character == 0 ? 0xfffd : character)).append(' ');
+            } else {
+                if (character == '\\' || character == '\'' || character == '"') escaped.append('\\');
+                escaped.append(character);
+            }
         }
-        return str.replace("\\", "\\\\")
-                .replace("'", "\\'")
-                .replace("\"", "\\\"")
-                .replace("(", "\\(")
-                .replace(")", "\\)");
+        return escaped.toString();
     }
 
     private String str(Object o) {

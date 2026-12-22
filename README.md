@@ -43,6 +43,12 @@
 
 如果 Markdown 编辑器将上述标签转义为 `&lt;download-links&gt;` 形式，插件也会在前台渲染时识别并转换。
 
+默认编辑器也能读取上述子标签格式，再次保存时会转换为编辑器使用的 `data-links` 格式，并保留下载项的信息。默认编辑器中尚未填写完的下载项仍可保存和再次编辑；前台只展示具有有效下载地址的条目。
+
+下载地址支持 HTTP / HTTPS 和相对附件路径，例如 `/upload/example.zip`。脚本协议、其他协议、以 `//` 开头的地址、反斜杠或控制字符不会生成可点击的下载项。同一下载块中的无效条目不会阻止其他有效条目展示。
+
+代码块、行内代码以及 HTML 的 `pre` / `code` 区域中的标签作为示例保留，不转换成下载卡片。如果外部编辑器过滤了下载标签，插件会从原文恢复缺失的卡片，并避免重复恢复已展示的卡片；由于过滤后无法可靠确定原位置，恢复的卡片追加在正文末尾。
+
 ## 展示
 <img style="width: 400px !important; height: auto; object-fit: contain;" src="https://github.com/user-attachments/assets/c33ceb01-fbe4-4540-a902-d7ef4995478d" />
 <img style="width: 400px !important; height: auto; object-fit: contain;" src="https://github.com/user-attachments/assets/f6c28e31-9503-4d6b-ac8a-c8413e61a96b" />
