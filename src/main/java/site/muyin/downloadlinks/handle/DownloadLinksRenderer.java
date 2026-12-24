@@ -101,6 +101,27 @@ public class DownloadLinksRenderer {
         return parseLinks(block).stream().filter(link -> safeUrl(str(link.get("url"))) != null).toList();
     }
 
+    /** 供 MCP 预览：返回各 download-links 块的原始位置、属性与正文可用的链接（已过滤不安全 URL）。 */
+    public List<Map<String, Object>> previewBlocks(String html) {
+        List<Map<String, Object>> blocks = new java.util.ArrayList<>();
+        for (var block : parser.blocks(html)) {
+            List<Map<String, Object>> links = new java.util.ArrayList<>();
+            for (Map<String, Object> link : validLinks(block.element())) {
+                Map<String, Object> item = new java.util.LinkedHashMap<>();
+                for (String name : List.of("url", "filename", "source", "code", "icon")) {
+                    item.put(name, str(link.get(name)));
+                }
+                links.add(item);
+            }
+            Map<String, Object> preview = new java.util.LinkedHashMap<>();
+            preview.put("start", block.start());
+            preview.put("end", block.end());
+            preview.put("links", links);
+            blocks.add(preview);
+        }
+        return blocks;
+    }
+
     private String signature(List<Map<String, Object>> links) {
         StringBuilder value = new StringBuilder();
         for (Map<String, Object> link : links) {
