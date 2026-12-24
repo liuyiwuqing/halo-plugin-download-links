@@ -22,7 +22,7 @@
 - 输入 `html` 最大 100,000 字符，超出 → `INVALID_ARGUMENT`。
 - `render_download_links` 仅渲染传入 HTML 中已有的块，不执行 `renderContent` 的 raw 补齐逻辑；不写入文章数据。
 - 设置缺失时使用 `new DownloadSetting()` 兜底；`render` 行为与文章渲染处理器完全一致，包含安全 URL 过滤与样式去重。
-- 错误映射沿用 `McpToolSupport`：参数非法 → `INVALID_ARGUMENT`，渲染异常 → `INTERNAL` 且不泄漏异常正文；权限由 MCP Server 统一控制。
+- 错误码：参数非法 → `INVALID_ARGUMENT`，资源不存在 → `NOT_FOUND`，冲突 → `CONFLICT`，授权/权限失败 → `FORBIDDEN`，超时 → `TOOL_TIMEOUT`（内部 4.5 秒超时），其余异常 → `INTERNAL` 且不泄漏异常正文；权限由 MCP Server 统一控制。
 
 ## 验证
 
